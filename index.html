@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
@@ -348,8 +348,8 @@
     <div class="section">
       <div class="section-title">2. スライド画像・演出の設定</div>
       <div class="control-row">
-        <label><span>使用する画像の枚数（1.jpg ～ N.jpg）</span></label>
-        <input type="number" id="input-count" min="1" max="50" value="5">
+        <label><span>使用する画像の枚数（1.jpg ～ N.jpg / 最大200枚）</span></label>
+        <input type="number" id="input-count" min="1" max="200" value="100">
       </div>
       <div class="control-row">
         <label><span>表示順序</span></label>
@@ -399,7 +399,7 @@
     // ★★★ 初期設定エリア（ベストな数値が決まったらここを書き換えて保存） ★★★
     // =========================================================================
     const DEFAULT_CONFIG = {
-      imageCount: 5,          // 使用する画像の枚数（1.jpg ～ 5.jpg）
+      imageCount: 100,        // 使用する画像の枚数（1.jpg ～ 100.jpg）
       imageExt: ".jpg",       // 画像の拡張子（".jpg" に設定済み）
       isRandom: true,         // true: アトランダム表示 / false: 順番に表示
       threshold: 35,          // 明るさ判定のしきい値（5〜200）
@@ -408,10 +408,12 @@
     };
     // =========================================================================
 
+    const MAX_IMAGES = 200; // 最大設定可能枚数
+
     // 設定値の読み込み（テスト用にブラウザ保存があれば優先、ただし拡張子はDEFAULT_CONFIGを厳守）
     let config = { ...DEFAULT_CONFIG };
     try {
-      const saved = localStorage.getItem("omikuji_kiosk_config_v2");
+      const saved = localStorage.getItem("omikuji_kiosk_config_v3");
       if (saved) {
         config = { ...config, ...JSON.parse(saved), imageExt: DEFAULT_CONFIG.imageExt };
       }
@@ -426,6 +428,7 @@
     let closedCounter = 0;
     let openCounter = 0;
     let switchTimer = null;
+    let loadSessionId = 0;
 
     // DOM要素
     const slideImg = document.getElementById("slide-image");
@@ -473,61 +476,79 @@
         <svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
           <rect width="800" height="600" fill="#111111"/>
           <rect x="180" y="60" width="440" height="480" rx="20" fill="#fffaf0" stroke="${color}" stroke-width="12"/>
-          <text x="400" y="140" font-size="36" font-family="sans-serif" font-weight="bold" fill="#555" text-anchor="middle">おみくじ No.${num} (テスト表示)</text>
+          <text x="400" y="140" font-size="34" font-family="sans-serif" font-weight="bold" fill="#555" text-anchor="middle">おみくじ No.${num} (テスト表示)</text>
           <text x="400" y="330" font-size="140" font-family="sans-serif" font-weight="bold" fill="${color}" text-anchor="middle">${label}</text>
-          <text x="400" y="450" font-size="24" font-family="sans-serif" fill="#666" text-anchor="middle">「${num}${config.imageExt}」を同じフォルダに置くと差し替わります</text>
+          <text x="400" y="450" font-size="22" font-family="sans-serif" fill="#666" text-anchor="middle">「${num}${config.imageExt}」を同じフォルダに置くと差し替わります</text>
         </svg>`;
       return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
     }
 
     // 画像の読み込みチェックと配列作成
     function loadImages() {
-      const count = Math.max(1, parseInt(config.imageCount, 10) || 1);
+      const currentSession = ++loadSessionId;
+      const count = Math.max(1, Math.min(MAX_IMAGES, parseInt(config.imageCount, 10) || 1));
       imageSources = new Array(count);
       let realCount = 0;
       let checkedCount = 0;
+      let missingNums = [];
+
+      // 先に抽選番号を決めておく
+      currentImageIndex = -1;
+      chooseNextImage();
+
+      imageStatus.innerHTML = `<span style="color:#a0aec0;">画像（${count}枚）を読み込み確認中...</span>`;
 
       for (let i = 1; i <= count; i++) {
         const idx = i - 1;
         const filename = `${i}${config.imageExt}`;
         const tester = new Image();
+
         tester.onload = () => {
+          if (currentSession !== loadSessionId) return;
           imageSources[idx] = filename;
           realCount++;
           checkedCount++;
-          updateImageStatus(checkedCount, count, realCount);
+          if (idx === nextImageIndex && !isOpen) {
+            slideImg.src = imageSources[idx];
+          }
+          updateImageStatus(checkedCount, count, realCount, missingNums);
         };
+
         tester.onerror = () => {
+          if (currentSession !== loadSessionId) return;
           imageSources[idx] = createDummyOmikujiSVG(i);
+          missingNums.push(i);
           checkedCount++;
-          updateImageStatus(checkedCount, count, realCount);
+          if (idx === nextImageIndex && !isOpen) {
+            slideImg.src = imageSources[idx];
+          }
+          updateImageStatus(checkedCount, count, realCount, missingNums);
         };
+
         tester.src = filename;
       }
-
-      // 最初の画像をセット
-      chooseNextImage();
-      setTimeout(() => {
-        if (imageSources[nextImageIndex]) {
-          slideImg.src = imageSources[nextImageIndex];
-        }
-      }, 200);
     }
 
-    function updateImageStatus(checked, total, real) {
-      if (checked < total) return;
+    function updateImageStatus(checked, total, real, missingNums) {
+      if (checked < total) {
+        imageStatus.innerHTML = `<span style="color:#a0aec0;">画像確認中... (${checked} / ${total}枚)</span>`;
+        return;
+      }
       if (real === total) {
         imageStatus.innerHTML = `<span style="color:#68d391;">✔ 画像 ${total}枚（.jpg）すべて正常に読み込みました。</span>`;
       } else if (real === 0) {
-        imageStatus.innerHTML = `<span style="color:#f6e05e;">⚠ 実画像（1.jpg～）が見つからないため「テスト用おみくじ画像(${total}枚)」で動作中です。</span>`;
+        imageStatus.innerHTML = `<span style="color:#f6e05e;">⚠ 実画像（1.jpg～${total}.jpg）が見つからないため「テスト用おみくじ画像(${total}枚)」で動作中です。</span>`;
       } else {
-        imageStatus.innerHTML = `<span style="color:#f6e05e;">⚠ ${total}枚中 ${real}枚を読み込みました（不足分はテスト画像で補完）。</span>`;
+        missingNums.sort((a, b) => a - b);
+        const sample = missingNums.slice(0, 5).map(n => `${n}.jpg`).join(", ");
+        const more = missingNums.length > 5 ? ` ほか計${missingNums.length}枚` : "";
+        imageStatus.innerHTML = `<span style="color:#f6e05e;">⚠ ${total}枚中 ${real}枚を読み込み（不足: ${sample}${more} はテスト画像で補完）。</span>`;
       }
     }
 
     // 次のスライド番号を選ぶ（ランダムまたは順番）
     function chooseNextImage() {
-      const count = Math.max(1, parseInt(config.imageCount, 10) || 1);
+      const count = Math.max(1, Math.min(MAX_IMAGES, parseInt(config.imageCount, 10) || 1));
       if (count === 1) {
         nextImageIndex = 0;
         return;
@@ -705,7 +726,7 @@
     });
 
     inputCount.addEventListener("change", (e) => {
-      config.imageCount = Math.max(1, Math.min(50, Number(e.target.value) || 1));
+      config.imageCount = Math.max(1, Math.min(MAX_IMAGES, Number(e.target.value) || 1));
       syncUI();
       loadImages();
     });
@@ -736,7 +757,7 @@
     // 一時保存ボタン
     document.getElementById("btn-save-local").addEventListener("click", () => {
       try {
-        localStorage.setItem("omikuji_kiosk_config_v2", JSON.stringify(config));
+        localStorage.setItem("omikuji_kiosk_config_v3", JSON.stringify(config));
         alert("現在のブラウザに設定を一時保存しました！");
       } catch (e) {
         alert("保存できませんでした。");
